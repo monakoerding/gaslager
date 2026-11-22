@@ -17,6 +17,7 @@
       <div class="mode-block">
         <button id="btn-start-gas" class="btn-huge">Gas zählen</button>
         <button id="btn-history-gas" class="btn-ghost">Letzte Gas-Zählungen</button>
+        <button id="btn-stock" class="btn-ghost">Mindestbestand festlegen</button>
       </div>
       <div class="mode-block">
         <button id="btn-start-muell" class="btn-huge btn-huge-muell">Müll zählen</button>
@@ -26,10 +27,29 @@
         <button id="btn-start-meters" class="btn-huge">Zählerstände erfassen</button>
         <button id="btn-history-meters" class="btn-ghost">Letzte Ablesungen</button>
       </div>
+      <div class="mode-block">
+        <p id="pellets-daily" class="pellets-daily" role="status"></p>
+        <button id="btn-start-pellets" class="btn-huge">Pellets erfassen</button>
+        <button id="btn-history-pellets" class="btn-ghost">Letzte Pellet-Erfassungen</button>
+      </div>
     </div>
   </div>
 
   <!-- COUNT -->
+  <section id="screen-stock" class="screen" aria-labelledby="stock-title">
+    <div class="screen-header">
+      <button id="stock-back" class="btn-back" aria-label="Zur Startseite">&#8592;</button>
+      <h2 id="stock-title">Mindestbestand – Gas</h2>
+    </div>
+    <form id="stock-form" class="summary-body">
+      <p class="stock-note">Lege den Mindestbestand für volle Flaschen fest. Leer lassen bedeutet: keine Prüfung für diesen Typ. Die letzte Zählung dient nur zum Vergleich.</p>
+      <p class="stock-note">Mindestbestände und letzte Zählungen sind in diesem Browser auf diesem Gerät gespeichert.</p>
+      <div id="stock-fields" class="stock-fields"></div>
+      <p id="stock-save-status" role="status"></p>
+      <button type="submit" class="btn-next">Mindestbestand speichern</button>
+    </form>
+  </section>
+
   <div id="screen-count" class="screen">
     <div class="count-top">
       <button class="btn-back" id="count-back">&#8592;</button>
@@ -42,6 +62,7 @@
     <div class="count-body">
       <div id="section-badge" class="section-badge">VOLL</div>
       <h2 id="item-title" class="item-title">33 kg Rot</h2>
+      <p id="count-stock" class="stock-note count-stock" hidden></p>
       <div id="item-media" class="item-media"></div>
       <div class="counter-row">
         <button id="btn-minus" class="counter-btn">&#8722;</button>
@@ -137,10 +158,44 @@
     <div class="screen-footer"><button id="meters-resume" class="btn-next" hidden>Erfassung fortsetzen</button></div>
   </section>
 
+  <!-- PELLETS -->
+  <section id="screen-pellets" class="screen" aria-labelledby="pellets-title">
+    <div class="screen-header">
+      <button id="pellets-back" class="btn-back" aria-label="Zur Startseite">&#8592;</button>
+      <h2 id="pellets-title">Pellets nachfüllen</h2>
+    </div>
+    <form id="pellets-form" class="meters-form">
+      <p class="meters-intro">Wie viele Säcke wurden nachgefüllt?</p>
+      <label for="pellets-site">Standort</label>
+      <select id="pellets-site" required>
+        <option value="UC">UC – täglich erfassen</option>
+        <option value="Hojo">Hojo – bei Bedarf erfassen</option>
+      </select>
+      <label for="pellets-date">Datum</label>
+      <input id="pellets-date" type="date" required>
+      <label for="pellets-bags">Nachgefüllte Säcke</label>
+      <input id="pellets-bags" type="number" min="0" step="1" inputmode="numeric" required placeholder="Anzahl Säcke" aria-describedby="pellets-hint">
+      <p id="pellets-hint" class="meters-hint"></p>
+      <p class="meters-hint">Die Erfassungen werden in diesem Browser gespeichert und per E-Mail an info@uhlenkoeper-camp.de weitergeleitet.</p>
+      <button id="pellets-save" class="btn-next" type="submit">Fertig, senden</button>
+      <p id="pellets-status" class="meters-status" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <section id="screen-pellet-history" class="screen" aria-labelledby="pellets-history-title">
+    <div class="screen-header">
+      <button id="pellets-history-back" class="btn-back" aria-label="Zur Startseite">&#8592;</button>
+      <h2 id="pellets-history-title">Letzte – Pellets</h2>
+    </div>
+    <div id="pellets-history-list" class="history-body"></div>
+  </section>
+
   <!-- TOAST -->
   <div id="toast" class="toast"></div>
 
+  <script src="stock.js"></script>
   <script src="app.js"></script>
   <script src="meters.js"></script>
+  <script src="pellets.js"></script>
 </body>
 </html>

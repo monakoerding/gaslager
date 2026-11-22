@@ -72,6 +72,17 @@ html, body {
   gap: 10px;
 }
 
+.pellets-daily {
+  width: 100%;
+  padding: 14px;
+  border-radius: 12px;
+  color: var(--green-text);
+  background: var(--green-bg);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+.pellets-daily.pellets-due { color: var(--amber-text); background: var(--amber-bg); }
+
 .btn-huge {
   width: 100%;
   max-width: 320px;
@@ -346,6 +357,45 @@ html, body {
 }
 .summary-row-label { font-size: 1rem; font-weight: 500; }
 .summary-row-count { font-size: 1.3rem; font-weight: 800; color: var(--blue); }
+
+/* Gas: Mindestbestand und Vergleich zur vorherigen Zählung */
+.stock-note, .stock-comparison {
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.count-stock { text-align: center; }
+.stock-comparison { display: block; margin-top: 6px; }
+.stock-panel {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--white);
+  white-space: pre-line;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.stock-low { color: var(--red-text); }
+.stock-panel.stock-low, .summary-row.stock-low {
+  background: #fff5f5;
+  border-color: var(--red-border);
+}
+.stock-fields { display: flex; flex-direction: column; gap: 16px; margin: 12px 0; }
+.stock-fields label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+.stock-fields input {
+  width: 100%;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font: inherit;
+  background: var(--white);
+  color: var(--text);
+}
+.stock-fields input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+#summary-body .summary-row { gap: 12px; }
 
 .screen-footer {
   padding: 16px 20px 36px;

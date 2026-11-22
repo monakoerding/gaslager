@@ -100,6 +100,114 @@ let detailMode     = MODES.gas;   // Modus des geöffneten Historien-Eintrags
 let currentStep    = 0;
 let counts         = {};
 let historyEntries = [];
+let currentStock   = null;
+
+const STOCK_KEY = 'gaslager_minimums';
+
+function readMinimums() {
+  const stored = JSON.parse(localStorage.getItem(STOCK_KEY) || '{}');
+  const minimums = {};
+  GAS_ITEMS.filter(item => item.section === 'Voll').forEach(item => {
+    const value = GasStock.quantity(stored?.[item.id]);
+    if (value !== null) minimums[item.id] = value;
+  });
+  return minimums;
+}
+
+function stockSnapshot() {
+  const entries = JSON.parse(localStorage.getItem(MODES.gas.storageKey) || '[]');
+  const last = entries[0];
+  return {
+    minimums: readMinimums(),
+    previous: last ? { date: last.date, counts: { ...last.counts } } : null,
+  };
+}
+
+document.getElementById('btn-stock').addEventListener('click', () => {
+  try {
+    const minimums = readMinimums();
+    const fields = document.getElementById('stock-fields');
+    fields.innerHTML = '';
+    GAS_ITEMS.filter(item => item.section === 'Voll').forEach(item => {
+      const label = document.createElement('label');
+      label.htmlFor = 'minimum-' + item.id;
+      label.textContent = item.label;
+      const input = document.createElement('input');
+      input.id = label.htmlFor;
+      input.type = 'number';
+      input.inputMode = 'numeric';
+      input.min = '0';
+      input.max = String(Number.MAX_SAFE_INTEGER);
+      input.step = '1';
+      input.placeholder = 'Nicht festgelegt';
+      input.value = minimums[item.id] ?? '';
+      label.appendChild(input);
+      fields.appendChild(label);
+    });
+    document.getElementById('stock-save-status').textContent = '';
+    showScreen('screen-stock');
+  } catch (err) {
+    showToast('Mindestbestand konnte nicht geladen werden.');
+  }
+});
+
+document.getElementById('stock-back').addEventListener('click', () => showScreen('screen-home'));
+document.getElementById('stock-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const minimums = {};
+  for (const item of GAS_ITEMS.filter(item => item.section === 'Voll')) {
+    const input = document.getElementById('minimum-' + item.id);
+    if (input.value === '') continue;
+    const value = GasStock.quantity(input.valueAsNumber);
+    if (value === null) {
+      input.focus();
+      return;
+    }
+    minimums[item.id] = value;
+  }
+  try {
+    localStorage.setItem(STOCK_KEY, JSON.stringify(minimums));
+    showScreen('screen-home');
+    showToast('Mindestbestand gespeichert.');
+  } catch (err) {
+    document.getElementById('stock-save-status').textContent = 'Speichern fehlgeschlagen. Bitte Browserspeicher prüfen und erneut versuchen.';
+  }
+});
+
+function renderCountStock() {
+  const hint = document.getElementById('count-stock');
+  hint.hidden = currentMode.id !== 'gas';
+  if (hint.hidden) return;
+  const item = GasStock.assess(GAS_ITEMS, counts, currentStock)[currentStep];
+  hint.textContent = GasStock.comparison(item) + (item.section === 'Voll' ? '\n' + GasStock.minimumText(item) : '');
+  hint.classList.toggle('stock-low', item.shortage > 0);
+}
+
+function stockMessage(countsData, stock) {
+  const items = GasStock.assess(GAS_ITEMS, countsData, stock);
+  const low = items.filter(item => item.shortage > 0);
+  const unset = items.filter(item => item.section === 'Voll' && item.minimum === null);
+  let message = low.length
+    ? 'Mindestbestand unterschritten:\n' + low.map(item => `${item.label}: ${item.count} vorhanden, Mindestbestand ${item.minimum}, ${item.shortage} fehlen`).join('\n')
+    : 'Alle festgelegten Mindestbestände sind erreicht.';
+  if (unset.length === 6) message = 'Noch kein Mindestbestand festgelegt. Es erfolgt keine Mindestbestandsprüfung.';
+  else if (unset.length) message += `\nFür ${unset.length} Flaschentyp(en) ist kein Mindestbestand festgelegt.`;
+  return message;
+}
+
+function renderStockSummary(container, countsData, stock) {
+  const panel = document.createElement('div');
+  panel.className = 'stock-panel';
+  if (!stock) {
+    panel.textContent = 'Für diese ältere Zählung ist kein Mindestbestandsvergleich hinterlegt.';
+  } else {
+    panel.classList.toggle('stock-low', GasStock.assess(GAS_ITEMS, countsData, stock).some(item => item.shortage > 0));
+    panel.textContent = stockMessage(countsData, stock) + '\n\n' + (stock.previous
+      ? 'Vergleich mit der letzten Zählung: ' + stock.previous.date
+      : 'Noch keine letzte Zählung in diesem Browser vorhanden.');
+  }
+  container.prepend(panel);
+}
 
 // ============================================================
 // HELPERS
@@ -142,6 +250,12 @@ function showScreen(id) {
 // ============================================================
 
 function startCounting(mode) {
+  try {
+    currentStock = mode.id === 'gas' ? stockSnapshot() : null;
+  } catch (err) {
+    showToast('Gespeicherte Bestände konnten nicht geladen werden.');
+    return;
+  }
   currentMode = mode;
   counts      = {};
   mode.items.forEach(item => { counts[item.id] = 0; });
@@ -195,6 +309,7 @@ function renderCountScreen() {
   const val = document.getElementById('counter-val');
   val.textContent = formatCount(item, counts[item.id]);
   val.classList.toggle('with-unit', Boolean(item.unit));
+  renderCountStock();
 }
 
 function changeCount(delta) {
@@ -204,6 +319,7 @@ function changeCount(delta) {
   if (next < 0) return;
   counts[item.id] = next;
   document.getElementById('counter-val').textContent = formatCount(item, next);
+  renderCountStock();
 }
 
 document.getElementById('count-back').addEventListener('click', () => {
@@ -217,7 +333,7 @@ document.getElementById('count-back').addEventListener('click', () => {
 
 function openSummary() {
   document.getElementById('summary-title').textContent = 'Übersicht – ' + currentMode.title;
-  renderSummaryInto(document.getElementById('summary-body'), currentMode, counts, true);
+  renderSummaryInto(document.getElementById('summary-body'), currentMode, counts, true, currentStock);
   showScreen('screen-summary');
 }
 
@@ -239,7 +355,7 @@ document.getElementById('btn-next').addEventListener('click', () => {
 // SUMMARY
 // ============================================================
 
-function renderSummaryInto(container, mode, countsData, clickable = false) {
+function renderSummaryInto(container, mode, countsData, clickable = false, stock = null) {
   container.innerHTML = '';
 
   // Ohne Abschnitte (Müll) wird eine einzige, flache Liste gerendert.
@@ -262,6 +378,14 @@ function renderSummaryInto(container, mode, countsData, clickable = false) {
                          <span class="summary-row-label">${item.label}</span>
                        </span>
                        <span class="summary-row-count">${formatCount(item, countsData[item.id])}</span>`;
+      if (mode.id === 'gas' && stock) {
+        const assessment = GasStock.assess([item], countsData, stock)[0];
+        const note = document.createElement('span');
+        note.className = 'stock-comparison';
+        note.textContent = GasStock.comparison(assessment) + (item.section === 'Voll' ? '\n' + GasStock.minimumText(assessment) : '');
+        row.querySelector('.summary-row-label').appendChild(note);
+        row.classList.toggle('stock-low', assessment.shortage > 0);
+      }
       if (clickable) {
         row.addEventListener('click', () => {
           currentStep = mode.items.indexOf(item);
@@ -272,6 +396,7 @@ function renderSummaryInto(container, mode, countsData, clickable = false) {
       container.appendChild(row);
     });
   });
+  if (mode.id === 'gas') renderStockSummary(container, countsData, stock);
 }
 
 document.getElementById('summary-back').addEventListener('click', () => {
@@ -283,6 +408,12 @@ document.getElementById('summary-back').addEventListener('click', () => {
 document.getElementById('btn-send').addEventListener('click', async () => {
   const btn  = document.getElementById('btn-send');
   const mode = currentMode;
+  if (btn.disabled) return;
+  const submittedCounts = { ...counts };
+  const submittedStock = currentStock;
+  if (mode.id === 'gas' && GasStock.assess(GAS_ITEMS, submittedCounts, submittedStock).some(item => item.shortage > 0)) {
+    if (!window.confirm(stockMessage(submittedCounts, submittedStock) + '\n\nTrotzdem senden?')) return;
+  }
   btn.disabled    = true;
   btn.textContent = 'Wird gesendet…';
 
@@ -291,9 +422,6 @@ document.getElementById('btn-send').addEventListener('click', async () => {
     const dateStr = now.toLocaleDateString('de-DE', {
       weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
     });
-
-    // In localStorage speichern (pro Bereich getrennt)
-    saveToHistory(mode, { date: dateStr, timestamp: now.getTime(), mode: mode.id, counts: { ...counts } });
 
     // Müll geht ins Google-Abfallprotokoll; von dort kommt auch die Mail mit
     // Excel-Anhang. Schlägt das Eintragen fehl, bricht der Versand ab und die
@@ -307,10 +435,21 @@ document.getElementById('btn-send').addEventListener('click', async () => {
       await emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, {
         to_email: mode.emailTo,
         date:     dateStr,
-        message:  buildEmailText(mode, dateStr, counts),
+        message:  buildEmailText(mode, dateStr, submittedCounts, submittedStock),
       });
     }
 
+    // Erst ein erfolgreicher Versand wird zur Referenz der nächsten Zählung.
+    try {
+      saveToHistory(mode, {
+        date: dateStr, timestamp: now.getTime(), mode: mode.id, counts: submittedCounts,
+        ...(mode.id === 'gas' ? { stock: submittedStock } : {}),
+      });
+    } catch (err) {
+      window.alert('Erfolgreich gesendet, aber die Zählung konnte nicht im Browser gespeichert werden. Die letzte Zählung bleibt unverändert.');
+      showScreen('screen-home');
+      return;
+    }
     showToast('Erfolgreich gesendet.');
     showScreen('screen-home');
   } catch (err) {
@@ -350,7 +489,7 @@ async function sendToSheet(mode, now, dateStr) {
   if (!data.ok) throw new Error(data.error || 'Unbekannter Fehler');
 }
 
-function buildEmailText(mode, dateStr, countsData) {
+function buildEmailText(mode, dateStr, countsData, stock = null) {
   let msg = `${mode.emailTitle} – ${dateStr}\n\n`;
 
   (mode.sections || [null]).forEach(sec => {
@@ -360,6 +499,16 @@ function buildEmailText(mode, dateStr, countsData) {
     });
     msg += '\n';
   });
+
+  if (mode.id === 'gas' && stock) {
+    msg += stockMessage(countsData, stock) + '\n\n';
+    msg += stock.previous ? `Vergleich mit letzter Zählung (${stock.previous.date}):\n` : 'Keine letzte Zählung vorhanden.\n';
+    GasStock.assess(GAS_ITEMS, countsData, stock).forEach(item => {
+      msg += `${item.section} – ${item.label}: jetzt ${item.count}; ${GasStock.comparison(item)}`;
+      if (item.section === 'Voll') msg += '; ' + GasStock.minimumText(item);
+      msg += '\n';
+    });
+  }
 
   return msg;
 }
@@ -395,7 +544,7 @@ function renderHistoryList() {
     card.addEventListener('click', () => {
       detailMode = MODES[entry.mode] || historyMode;
       document.getElementById('detail-title').textContent = entry.date;
-      renderSummaryInto(document.getElementById('detail-body'), detailMode, entry.counts);
+      renderSummaryInto(document.getElementById('detail-body'), detailMode, entry.counts, false, entry.stock);
       showScreen('screen-history-detail');
     });
     body.appendChild(card);
