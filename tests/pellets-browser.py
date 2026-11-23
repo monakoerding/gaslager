@@ -1,5 +1,6 @@
 """Run with the local HTTP server. No external services are contacted."""
 import os
+import json
 import shutil
 from playwright.sync_api import sync_playwright, expect
 
@@ -17,12 +18,24 @@ with sync_playwright() as p:
             route.continue_()
         elif route.request.url.startswith('https://cdn.jsdelivr.net/npm/@emailjs/'):
             route.fulfill(content_type='application/javascript', body='''
-              window.testMails = [];
-              window.emailjs = { init(){}, async send(service, template, payload){
-                window.testMails.push({service, template, payload});
-                if (window.failMail) throw new Error('Simulated email failure');
-              }};
+              window.testRequests = [];
+              window.emailjs = { init(){}, send(){ throw new Error('Unexpected EmailJS call'); } };
             ''')
+        elif route.request.url.startswith('https://script.google.com/macros/s/'):
+            if route.request.method == 'GET':
+                if page.evaluate('Boolean(window.oldEndpoint)'):
+                    route.fulfill(content_type='text/plain', body='Old waste endpoint')
+                else:
+                    route.fulfill(json={'ok': True, 'feature': 'pellet-refills', 'version': 1})
+            else:
+                data = json.loads(route.request.post_data)
+                assert data['kind'] == 'pellet-refill'
+                page.evaluate('(data) => window.testRequests.push(data)', data)
+                if page.evaluate('Boolean(window.failMail)'):
+                    route.fulfill(json={'ok': False, 'error': 'Simulated send failure'})
+                else:
+                    state = page.evaluate('window.remoteStatus || "sent"')
+                    route.fulfill(json={'ok': True, 'requestId': data['requestId'], 'stored': True, 'status': state, 'sentAt': '2026-11-22T10:00:00Z'})
         else:
             route.abort()
 
@@ -51,10 +64,10 @@ with sync_playwright() as p:
     page.click('#pellets-save')
     expect(page.locator('#pellets-daily')).to_have_text('UC heute erfasst: 0 Säcke nachgefüllt.')
     assert page.evaluate("JSON.parse(localStorage.pellets_history).length") == 1
-    mail = page.evaluate('window.testMails[0]')
-    assert mail['payload']['to_email'] == 'info@uhlenkoeper-camp.de'
-    assert 'UC' in mail['payload']['message'] and 'Nachgefüllte Säcke: 0' in mail['payload']['message']
-    assert '22.11.2026' in mail['payload']['message']
+    mail = page.evaluate('window.testRequests[0]')
+    assert mail['site'] == 'UC' and mail['bags'] == 0
+    assert mail['date'] == '2026-11-22'
+    assert mail['requestId'] and len(mail['receiptToken']) == 72
     page.reload()
     expect(page.locator('#pellets-daily')).to_contain_text('UC heute erfasst: 0')
 
@@ -64,14 +77,14 @@ with sync_playwright() as p:
     expect(page.locator('#pellets-save')).to_have_text('Tageserfassung aktualisieren und senden')
     page.click('#pellets-save')
     expect(page.locator('#pellets-status')).to_contain_text('bereits per E-Mail übergeben')
-    assert page.evaluate('window.testMails.length') == 0
+    assert page.evaluate('window.testRequests.length') == 0
     page.locator('#pellets-bags').fill('4')
     page.click('#pellets-save')
+    expect(page.locator('#screen-home')).to_have_class('screen active')
     saved = page.evaluate('JSON.parse(localStorage.pellets_history)')
     assert len(saved) == 1 and saved[0]['bags'] == 4 and saved[0]['id'] == original_id
     assert saved[0]['status'] == 'sent'
-    assert 'Korrektur' in page.evaluate('window.testMails[0].payload.message')
-    assert 'bisherige Angabe von 0 Säcken' in page.evaluate('window.testMails[0].payload.message')
+    assert page.evaluate('window.testRequests[0].previousBags') == 0
 
     # Hojo is optional and supports multiple separate refills on one day.
     for amount in ['2', '3']:
@@ -85,7 +98,7 @@ with sync_playwright() as p:
     saved = page.evaluate('JSON.parse(localStorage.pellets_history)')
     assert len(saved) == 3
     assert sorted(entry['bags'] for entry in saved if entry['site'] == 'Hojo') == [2, 3]
-    assert 'Hojo' in page.evaluate('window.testMails.at(-1).payload.message')
+    assert page.evaluate('window.testRequests.at(-1).site') == 'Hojo'
     expect(page.locator('#pellets-daily')).to_contain_text('UC heute erfasst: 4')
     page.click('#btn-history-pellets')
     expect(page.locator('#pellets-history-list article')).to_have_count(3)
@@ -113,12 +126,12 @@ with sync_playwright() as p:
       };
     }""")
     page.locator('#pellets-bags').fill('7')
-    mail_count = page.evaluate('window.testMails.length')
+    mail_count = page.evaluate('window.testRequests.length')
     page.click('#pellets-save')
     expect(page.locator('#pellets-status')).to_contain_text('Speichern fehlgeschlagen')
     expect(page.locator('#pellets-bags')).to_have_value('7')
     assert page.evaluate('JSON.parse(localStorage.pellets_history).length') == 3
-    assert page.evaluate('window.testMails.length') == mail_count
+    assert page.evaluate('window.testRequests.length') == mail_count
     page.evaluate('() => { Storage.prototype.setItem = window.originalSetItem; }')
     page.click('#pellets-save')
     expect(page.locator('#pellets-daily')).to_contain_text('UC heute erfasst: 7')
@@ -156,7 +169,7 @@ with sync_playwright() as p:
         return window.originalSetItem.call(this, key, value);
       };
     }''')
-    mail_count = page.evaluate('window.testMails.length')
+    mail_count = page.evaluate('window.testRequests.length')
     page.click('#pellets-save')
     expect(page.locator('#pellets-status')).to_contain_text('Versandstatus konnte nicht gespeichert')
     expect(page.locator('#pellets-bags')).to_be_disabled()
@@ -164,8 +177,48 @@ with sync_playwright() as p:
     page.evaluate('() => { Storage.prototype.setItem = window.originalSetItem; }')
     page.click('#pellets-save')
     expect(page.locator('#screen-home')).to_have_class('screen active')
-    assert page.evaluate('window.testMails.length') == mail_count + 1
+    assert page.evaluate('window.testRequests.length') == mail_count + 1
     assert page.evaluate("JSON.parse(localStorage.pellets_history)[0].status") == 'sent'
+
+    # A deployment lacking pellet support must never receive a pellet POST.
+    page.reload()
+    page.evaluate('window.oldEndpoint = true')
+    page.click('#btn-start-pellets')
+    page.locator('#pellets-site').select_option('Hojo')
+    page.locator('#pellets-bags').fill('10')
+    page.click('#pellets-save')
+    expect(page.locator('#pellets-status')).to_contain_text('noch nicht freigeschaltet')
+    assert page.evaluate('window.testRequests.length') == 0
+    page.evaluate('window.oldEndpoint = false')
+    page.click('#pellets-save')
+    expect(page.locator('#screen-home')).to_have_class('screen active')
+
+    # Quota exhaustion is saved as outstanding; retry reuses its transmission ID.
+    page.click('#btn-start-pellets')
+    page.locator('#pellets-site').select_option('Hojo')
+    page.locator('#pellets-bags').fill('11')
+    page.evaluate('window.remoteStatus = "stored"')
+    page.click('#pellets-save')
+    expect(page.locator('#pellets-status')).to_contain_text('Versand steht noch aus')
+    request_id = page.evaluate('window.testRequests.at(-1).requestId')
+    page.evaluate('window.remoteStatus = "sent"')
+    page.click('#pellets-save')
+    expect(page.locator('#screen-home')).to_have_class('screen active')
+    assert page.evaluate('window.testRequests.at(-1).requestId') == request_id
+
+    # An ambiguous mail result cannot silently become a different transmission.
+    page.click('#btn-start-pellets')
+    page.locator('#pellets-site').select_option('Hojo')
+    page.locator('#pellets-bags').fill('12')
+    page.evaluate('window.remoteStatus = "uncertain"')
+    page.click('#pellets-save')
+    expect(page.locator('#pellets-status')).to_contain_text('Versandstatus ist unklar')
+    expect(page.locator('#pellets-save')).to_have_text('Versandstatus prüfen')
+    request_count = page.evaluate('window.testRequests.length')
+    page.locator('#pellets-bags').fill('13')
+    page.click('#pellets-save')
+    expect(page.locator('#pellets-status')).to_contain_text('Menge kann bis dahin nicht geändert werden')
+    assert page.evaluate('window.testRequests.length') == request_count
     assert not errors, errors
-    print('PASS: UC daily request/zero/correction/day rollover, Hojo refills, email payload/recipient, failure/reload/retry, receipt persistence without resend, validation/history/storage/mobile; all email simulated')
+    print('PASS: UC/Hojo, Google payload, capability gate, quota/uncertain states, stable retry IDs, receipt persistence, validation/history/storage/mobile; Google services simulated')
     browser.close()

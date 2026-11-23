@@ -24,6 +24,9 @@ const ERSTE_DATEN_ZEILE = 4;
 // ============================================================
 
 function doGet(e) {
+  if (e && e.parameter && e.parameter.feature === 'pellets') {
+    return alsJson({ ok: true, feature: 'pellet-refills', version: 1 });
+  }
   if (e && e.parameter && e.parameter.feature === 'meters') {
     return alsJson({ ok: true, feature: 'meter-readings', version: 1 });
   }
@@ -35,6 +38,9 @@ function doGet(e) {
 function doPost(e) {
   try {
     const daten = JSON.parse(e.postData.contents);
+    if (daten.kind === 'pellet-refill') {
+      return alsJson(pelletsEmpfangen(daten));
+    }
     // Separate route: meter photos must never become waste-protocol rows.
     if (daten.kind === 'meter-readings' || daten.kind === 'meter-status') {
       if (e.postData.contents.length > 12 * 1024 * 1024) return alsJson({ ok: false, error: 'Die Erfassung ist zu groß.' });

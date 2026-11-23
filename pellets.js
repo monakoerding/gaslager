@@ -10,6 +10,35 @@
   let busy = false;
   // If the mail succeeded but saving its receipt failed, retry only that save.
   let deliveredEntry = null;
+  let endpointReady = false;
+
+  async function sendWithExcel(entry) {
+    if (!endpointReady) {
+      try {
+        const url = new URL(GOOGLE_SCRIPT_URL);
+        url.searchParams.set('feature', 'pellets');
+        const response = await fetch(url.toString(), { signal: AbortSignal.timeout(20000) });
+        const capability = await response.json();
+        if (!response.ok || capability.feature !== 'pellet-refills' || capability.version !== 1) throw new Error();
+        endpointReady = true;
+      } catch {
+        throw new Error('Der Pellet-Versand mit Excel-Anhang ist noch nicht freigeschaltet oder nicht erreichbar. Bitte das Google-Script aktualisieren.');
+      }
+    }
+    const response = await fetch(GOOGLE_SCRIPT_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        kind: 'pellet-refill', id: entry.id, requestId: entry.requestId, receiptToken: entry.receiptToken,
+        site: entry.site, date: entry.date, bags: entry.bags, previousBags: entry.previousBags,
+      }), signal: AbortSignal.timeout(110000),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Die Übermittlung ist fehlgeschlagen.');
+    if (result.requestId !== entry.requestId || result.stored !== true || !['stored', 'sending', 'uncertain', 'sent'].includes(result.status)) {
+      throw new Error('Speicherung und E-Mail-Versand konnten noch nicht bestätigt werden.');
+    }
+    return result;
+  }
 
   function persist(entry) {
     const entries = read().filter(item => item.id !== entry.id &&
@@ -130,10 +159,18 @@
         status('Diese Erfassung wurde bereits per E-Mail übergeben. Es wurde keine weitere E-Mail gesendet.');
         return;
       }
+      if (['sending', 'uncertain'].includes(existing?.status) && existing.bags !== quantity) {
+        status('Der vorherige Versand ist noch unklar. Bitte zuerst anhand der Versand-ID im Camp-Postfach prüfen; die Menge kann bis dahin nicht geändert werden.', true);
+        return;
+      }
+      const sameRequest = existing?.deliveryVersion === 1 && existing.bags === quantity;
       entry = {
         id: existing?.id || crypto.randomUUID(),
         site: site.value, date: date.value, bags: quantity,
-        updatedAt: Date.now(), status: 'pending',
+        updatedAt: Date.now(), status: sameRequest ? existing.status : 'pending',
+        deliveryVersion: 1,
+        requestId: sameRequest ? existing.requestId : crypto.randomUUID(),
+        receiptToken: sameRequest ? existing.receiptToken : crypto.randomUUID() + crypto.randomUUID(),
         previousBags: existing?.status === 'sent' ? existing.bags : existing?.previousBags ?? null,
       };
       persist(entry);
@@ -147,16 +184,18 @@
     }
 
     $('pellets-save').textContent = 'Wird gesendet …';
-    status('Lokal gespeichert. E-Mail wird übergeben …');
+    status('Lokal gespeichert. Pelletprotokoll und E-Mail mit Excel-Anhang werden erstellt …');
     try {
-      const correction = entry.previousBags === null ? ''
-        : `Korrektur: Die Tagesmenge ersetzt die bisherige Angabe von ${entry.previousBags} Säcken. Nicht zusätzlich zählen.\n`;
-      await emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, {
-        to_email: EMAIL_TO,
-        date: displayDate(entry.date),
-        message: `Pellets Nachfüllung – ${entry.site}\nDatum: ${displayDate(entry.date)}\nNachgefüllte Säcke: ${entry.bags}\n${correction}Erfassungs-ID: ${entry.id}`,
-      });
-      deliveredEntry = { ...entry, status: 'sent', sentAt: Date.now() };
+      const result = await sendWithExcel(entry);
+      if (result.status !== 'sent') {
+        entry = { ...entry, status: result.status };
+        persist(entry);
+        status(result.status === 'stored'
+          ? 'Pelletprotokoll gespeichert. Der Versand steht noch aus, z. B. wegen des Google-Mailkontingents. Bitte später erneut senden.'
+          : `Pelletprotokoll gespeichert. Der Versandstatus ist unklar. Bitte im Camp-Postfach nach Versand-ID ${entry.requestId} suchen. Erneutes Prüfen löst keine zweite E-Mail aus.`, true);
+        return;
+      }
+      deliveredEntry = { ...entry, status: 'sent', sentAt: result.sentAt };
       try {
         persist(deliveredEntry);
         deliveredEntry = null;
@@ -166,11 +205,11 @@
       } catch {
         status('Die E-Mail wurde übergeben, aber der Versandstatus konnte nicht gespeichert werden. Bitte erneut speichern; es wird keine weitere E-Mail gesendet.', true);
       }
-    } catch {
-      status('E-Mail-Versand nicht bestätigt. Die Erfassung bleibt lokal gespeichert. Bitte erneut versuchen. Bei einem Verbindungsabbruch kann die E-Mail bereits übergeben worden sein.', true);
+    } catch (error) {
+      status(`${error.message} E-Mail-Versand nicht bestätigt. Die Erfassung bleibt lokal gespeichert. Bitte erneut versuchen.`, true);
     } finally {
       setBusy(false);
-      $('pellets-save').textContent = deliveredEntry ? 'Versandstatus erneut speichern' : 'Erneut senden';
+      $('pellets-save').textContent = deliveredEntry ? 'Versandstatus erneut speichern' : ['uncertain', 'sending'].includes(entry.status) ? 'Versandstatus prüfen' : 'Erneut senden';
       refreshDaily();
     }
   });
