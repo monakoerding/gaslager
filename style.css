@@ -103,6 +103,12 @@ html, body {
 .btn-huge-muell { background: var(--teal); box-shadow: 0 4px 20px rgba(15,118,110,0.35); }
 .btn-huge-muell:active { background: var(--teal-dark); }
 
+.btn-huge-meters { background: #6d28d9; box-shadow: 0 4px 20px rgba(109,40,217,0.35); }
+.btn-huge-meters:active { background: #5b21b6; }
+
+.btn-huge-pellets { background: #b45309; box-shadow: 0 4px 20px rgba(180,83,9,0.35); }
+.btn-huge-pellets:active { background: #92400e; }
+
 .btn-ghost {
   background: none;
   border: 2px solid var(--border);
